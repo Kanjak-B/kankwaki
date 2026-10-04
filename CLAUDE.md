@@ -39,4 +39,4 @@ First-time setup: copy `.env.example` to `.env.local`, then `pnpm db:push`, `pnp
 - **DB access** (`db/index.ts`): lazy singleton `database()`; `closeDatabase()` exists for scripts/tests. In production `TURSO_DATABASE_URL` is required.
 - **Tests** (`scripts/test-planning.mjs`): transpiles the TS sources on the fly with the `typescript` package, runs `db/migrations/*.sql` (per `meta/_journal.json`) against an in-memory libSQL DB, and asserts planning rules. If you add a migration or a new module imported by the planning service, this loader resolves `@/` and relative `.ts` / `index.ts` imports only.
 
-Further docs: `doc/cahier-charge.md` (specification), `doc/deploiement.md` (deployment), README (Turso/Vercel, PWA notes: no service worker, no offline mode by design).
+Further docs: `doc/historique.md` (commit history, keep it updated after each commit), `doc/cahier-charge.md` (specification), `doc/deploiement.md` (deployment), README (Turso/Vercel, PWA notes: no service worker, no offline mode by design).

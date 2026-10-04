@@ -15,6 +15,10 @@ La base locale et le compte administrateur sont initialisés. Le serveur déjà 
 5. Exécuter `pnpm dev`, puis ouvrir `/admin/login`.
 6. Ajouter les membres, les tâches et leurs occurrences, enregistrer la configuration, puis démarrer le planning.
 
+## Maintenance de la base
+
+`pnpm db:clean` affiche ce qui serait supprimé ; `pnpm db:clean --yes` efface le planning, les absences et le journal ; `pnpm db:clean --all --yes` efface aussi membres, tâches et configuration. Une base Turso exige `--remote`.
+
 ## Vérifications
 
 `node node_modules/typescript/bin/tsc --noEmit`, `pnpm lint`, `pnpm build` et `node scripts/test-planning.mjs`.
@@ -32,3 +36,7 @@ La route `/api/cron/generate` exige `Authorization: Bearer <CRON_SECRET>`. Un pa
 ## Installation sur smartphone
 
 Le manifest fournit les icônes PNG 192/512, le mode standalone et une icône iOS. En production HTTPS, utiliser l’installation du navigateur Android ou « Ajouter à l’écran d’accueil » sur iOS. Aucune fonctionnalité hors ligne ni notification n’est prévue ; aucun service worker ne conserve de planning potentiellement périmé.
+
+## Historique
+
+La liste des commits et le détail des évolutions se trouvent dans [doc/historique.md](doc/historique.md).

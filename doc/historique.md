@@ -4,6 +4,8 @@ Journal des évolutions de Kankwaki, du plus récent au plus ancien. Les identif
 
 | Commit | Date | Description |
 | --- | --- | --- |
+| `81c718a` | 2026-10-04 | **feat : compétences, difficulté, identifiants, espace membre à onglets et admin en liste** |
+| `0eeef5f` | 2026-10-04 | docs : historique des commits et maintenance de la base |
 | `bab597b` | 2026-10-04 | **feat : logo, Montserrat, icônes et backend renforcé** |
 | `c33a005` | 2026-10-04 | **feat : refonte du front et système de tâches (équité, points, calendrier)** |
 | `bccb652` | 2026-10-04 | update logic and front |
@@ -16,7 +18,21 @@ Journal des évolutions de Kankwaki, du plus récent au plus ancien. Les identif
 | `479d532` | 2026-10-04 | Init commit |
 | `84ce1fc` | 2026-10-04 | Initial commit from Create Next App |
 
-## Détail des deux derniers commits
+## Détail des derniers commits
+
+### `81c718a` — compétences, difficulté, identifiants, espace membre et admin
+
+- **Compétences** (table `skills`) : chaque membre a une liste de tâches qu'il sait faire. Il ne reçoit et ne peut reprendre que celles-là ; une tâche active doit toujours avoir au moins une personne qualifiée (`assertCoverage`). Le responsable habituel du mode fixe et la réassignation manuelle sont aussi contrôlés.
+- **Répartition pondérée par la difficulté** (`services/fairness.ts`) : jamais deux tâches lourdes (poids 4 ou 5) à la même personne le même jour, plafond souple de points par jour, charge des 28 derniers jours, rotation (on évite de redonner la même tâche que la veille).
+- **Identifiants de connexion** (`members.username`) : créés avec le membre côté admin (générés depuis le prénom si vides), modifiables par le membre, connexion identifiant + code sur `/connexion`, changement de code avec l'ancien code.
+- **Routes** : `/`, `/semaine`, `/classement`, `/connexion` et l'espace membre `/moi`, `/moi/semaine`, `/moi/stats`, `/moi/reglages` (onglets). Les anciennes adresses `/?view=…` sont redirigées.
+- **Classement** : podium, MVP, plus longue série, tâche reine, tendance par rapport à la période précédente, équilibre de la charge, bascule semaine/mois.
+- **Administration** : membres et tâches en liste + panneau de détail (`?edit=`, `?new=1`), planning en cockpit (équilibre, vue par jour ou par membre), configuration guidée (lancement, mode, rythme, responsables habituels).
+- **Base de données** : migrations `0004` (`skills`) et `0005` (`username`). À appliquer sur Turso avec `db:push` avant le déploiement.
+
+### `0eeef5f` — documentation
+
+Historique des commits et section sur la maintenance de la base (`pnpm db:clean`).
 
 ### `bab597b` — logo, Montserrat, icônes et backend renforcé
 

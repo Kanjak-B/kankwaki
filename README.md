@@ -15,6 +15,10 @@ La base locale et le compte administrateur sont initialisés. Le serveur déjà 
 5. Exécuter `pnpm dev`, puis ouvrir `/admin/login`.
 6. Ajouter les membres, les tâches et leurs occurrences, enregistrer la configuration, puis démarrer le planning.
 
+## Espace membre
+
+Chaque membre se connecte sur `/connexion` avec son identifiant (affiché dans l’administration, modifiable par le membre) et son code. Il y retrouve ses tâches du jour, sa semaine, ses statistiques et ses réglages (identifiant, code, absences, calendrier). L’administrateur indique, pour chaque membre, les tâches qu’il sait faire.
+
 ## Maintenance de la base
 
 `pnpm db:clean` affiche ce qui serait supprimé ; `pnpm db:clean --yes` efface le planning, les absences et le journal ; `pnpm db:clean --all --yes` efface aussi membres, tâches et configuration. Une base Turso exige `--remote`.

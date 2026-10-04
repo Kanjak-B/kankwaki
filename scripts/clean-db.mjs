@@ -16,7 +16,12 @@ const client = createClient({ url, authToken: process.env.TURSO_AUTH_TOKEN });
 // Ordre imposé par les clés étrangères (enfants d'abord).
 const planning = ['assignments', 'days', 'absences', 'activity', 'throttle'];
 const everything = [...planning, 'fixed', 'occurrences', 'tasks', 'members', 'configs'];
-const tables = all ? everything : planning;
+const existingTables = new Set((await client.execute("select name from sqlite_master where type = 'table'")).rows.map(row => String(row.name)));
+const requestedTables = all ? everything : planning;
+const tables = requestedTables.filter(table => existingTables.has(table));
+for (const table of requestedTables.filter(table => !existingTables.has(table))) {
+    console.log(`  ${table.padEnd(12)} absente (ignorée)`);
+}
 const counts = {};
 for (const table of tables) counts[table] = Number((await client.execute(`select count(*) n from ${table}`)).rows[0].n);
 console.log(`Base : ${url}\nMode : ${all ? 'complet (planning + membres + tâches + configuration)' : 'planning uniquement'}\n`);
@@ -28,7 +33,7 @@ if (!yes) {
 }
 await client.batch([
     ...tables.map(table => `delete from ${table}`),
-    ...(all ? [] : ['update configs set active = 0']),
+    ...(all || !existingTables.has('configs') ? [] : ['update configs set active = 0']),
 ], 'write');
 console.log(all ? '\nBase nettoyée (la maison et l’administrateur sont conservés).' : '\nPlanning nettoyé. Membres, tâches et configuration conservés ; le planning peut être redémarré depuis l’administration.');
 client.close();

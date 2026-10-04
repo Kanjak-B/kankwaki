@@ -12,7 +12,7 @@ export default async function SiteLayout({ children }: {
         <header className="topbar">
             <Link className="brand" href="/"><Logo size={32}/><span>Kankwaki</span><em>{house?.name && house.name !== 'Kankwaki' ? house.name : ''}</em></Link>
             <MainNav variant="top"/>
-            <div className="topbar-actions">{self ? <Link className="ghost" href="/moi" title="Mon espace"><Avatar name={self.name} icon={self.icon} color={people[self.id].color} size="sm"/>{self.name}</Link> : <Link className="ghost" href="/connexion">Connexion</Link>}{self && <form action={memberLogout}><button className="ghost subtle" title="Se déconnecter">Quitter</button></form>}<Link className="ghost subtle" href="/admin">Admin</Link></div>
+            <div className="topbar-actions">{self ? <Link className="ghost" href="/moi" title="Mon espace"><Avatar name={self.name} icon={self.icon} color={people[self.id].color} size="sm"/>{self.name}</Link> : <Link className="pill pill-solid" href="/connexion">Connexion</Link>}{self && <form action={memberLogout}><button className="ghost subtle" title="Se déconnecter">Quitter</button></form>}<Link className="ghost subtle" href="/admin">Admin</Link></div>
         </header>
         {children}
         <footer className="foot"><span>La maison s’organise, ensemble.</span><span className="author-credit"><span>By Kanjak</span> | <a href="https://github.com/Kanjak-B" target="_blank" rel="noopener noreferrer" aria-label="Profil GitHub de Kanjak-B">GitHub ↗</a></span></footer>

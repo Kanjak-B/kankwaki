@@ -118,3 +118,23 @@ Sur l’offre Hobby, le déclenchement peut arriver entre **00:00 et 00:59**. Un
 Envoie le lien de la page d’accueil aux membres de la maison. Sur smartphone, utilise **Installer l’application** sur Android ou **Partager → Ajouter à l’écran d’accueil** sur iPhone.
 
 L’application est utilisable en ligne dès que le planning public s’affiche, que les modifications administrateur restent enregistrées et que le test du cron réussit.
+
+
+
+Migrate en ligne 
+
+node --env-file=.env.production.local node_modules/drizzle-kit/bin.cjs migrate
+
+Pour **nettoyer le planning sur Turso** :
+
+```bash
+node --env-file=.env.production.local scripts/clean-db.mjs --remote --yes
+```
+
+Pour supprimer aussi les membres, tâches et configurations :
+
+```bash
+node --env-file=.env.production.local scripts/clean-db.mjs --remote --all --yes
+```
+
+Sans `--yes`, le script affiche seulement un aperçu. Je n’ai pas exécuté le nettoyage distant.

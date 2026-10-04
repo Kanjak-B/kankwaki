@@ -28,3 +28,5 @@ node --env-file=.env.production.local scripts/setup.mjs
 5. Après le message de succès, déconnecte-toi du site et reconnecte-toi avec le nouveau mot de passe.
 
 Aucun redéploiement Vercel n’est nécessaire : le changement est enregistré directement dans Turso. Garde les fichiers `.env` privés.
+
+ok

@@ -7,8 +7,10 @@ import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { database } from '@/db';
 import * as s from '@/db/schema';
-import { createSession, requireAdmin, verifyPassword } from '@/lib/auth';
+import { createSession, hashPassword, requireAdmin, verifyPassword } from '@/lib/auth';
 import { generatePlanning } from '@/services/planning';
+import { autoFixed, removeMember, removeTask, reshuffle } from '@/services/admin';
+import { startOfWeek } from '@/lib/dates';
 const name = z.string().trim().min(1, 'Le nom est obligatoire.').max(100);
 const civilDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v => !Number.isNaN(Date.parse(v + 'T12:00:00Z')) && new Date(v + 'T12:00:00Z').toISOString().slice(0, 10) === v, 'Date invalide.');
 export async function login(form: FormData) {
@@ -24,14 +26,38 @@ export async function mutate(form: FormData) {
     await requireAdmin();
     const db = database();
     const kind = String(form.get('kind'));
+    const remove = form.get('intent') === 'delete';
     let section = 'settings';
     let selectedDate = '';
+    let info = '';
     try {
         const timestamp = new Date().toISOString();
-        if (kind === 'member') {
+        if (kind === 'member' && remove) {
+            section = 'members';
+            info = await removeMember(z.string().min(1).parse(form.get('id'))) === 'deleted' ? 'Membre supprimé. Ses tâches à venir ont été redistribuées.' : 'Membre désactivé (son historique est conservé). Ses tâches à venir ont été redistribuées.';
+        }
+        else if (kind === 'task' && remove) {
+            section = 'tasks';
+            info = await removeTask(z.string().min(1).parse(form.get('id'))) === 'deleted' ? 'Tâche supprimée.' : 'Tâche désactivée (son historique est conservé). Les occurrences à venir ont été retirées.';
+        }
+        else if (kind === 'autoFixed') {
+            info = (await autoFixed()) + ' occurrences réparties automatiquement et enregistrées.';
+        }
+        else if (kind === 'shuffle') {
+            section = 'planning';
+            const from = civilDate.parse(form.get('from')), to = civilDate.parse(form.get('to'));
+            selectedDate = from;
+            info = (await reshuffle(from, to)) + ' tâches redistribuées équitablement.';
+        }
+        else if (kind === 'member') {
             section = 'members';
             const id = String(form.get('id') || randomUUID());
-            const values = { name: name.parse(form.get('name')), active: form.get('active') === 'on', updatedAt: timestamp };
+            const values: { name: string; active: boolean; updatedAt: string; pinHash?: string | null } = { name: name.parse(form.get('name')), active: form.get('active') === 'on', updatedAt: timestamp };
+            const pin = String(form.get('pin') || '').trim();
+            if (form.get('clearPin') === 'on')
+                values.pinHash = null;
+            else if (pin)
+                values.pinHash = hashPassword(z.string().regex(/^\d{4,6}$/, 'Le code doit contenir 4 à 6 chiffres.').parse(pin));
             await db.insert(s.members).values({ id, houseId: 'home', createdAt: timestamp, ...values }).onConflictDoUpdate({ target: s.members.id, set: values });
         }
         else if (kind === 'task') {
@@ -99,5 +125,5 @@ export async function mutate(form: FormData) {
         redirect('/admin/' + section + '?error=' + encodeURIComponent(message));
     }
     revalidatePath('/', 'layout');
-    redirect('/admin/' + section + '?saved=1' + (selectedDate ? '&date=' + selectedDate : ''));
+    redirect('/admin/' + section + '?saved=1' + (info ? '&info=' + encodeURIComponent(info) : '') + (selectedDate ? '&week=' + startOfWeek(selectedDate) : ''));
 }

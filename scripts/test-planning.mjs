@@ -26,6 +26,12 @@ try{
  const days=await db.select().from(s.days);for(let i=0;i<days.length;i++)await db.update(s.days).set({date:addDays(date,i-2)}).where(eq(s.days.id,days[i].id));
  await db.update(s.members).set({active:false}).where(eq(s.members.id,'1'));assert.equal(await generatePlanning(),3);assert.equal((await db.select().from(s.days)).length,6);assert.deepEqual((await db.select().from(s.assignments)).filter(a=>old.some(o=>o.id===a.id)),old);assert.ok((await db.select().from(s.assignments)).filter(a=>!old.some(o=>o.id===a.id)).every(a=>a.memberId!=='1'));assert.equal(await generatePlanning(),0);assert.equal((await db.select().from(s.assignments)).find(a=>a.id===first.id).memberId,'2');
  const persisted=await db.select().from(s.assignments); assert.equal(await generatePlanning(),0); assert.deepEqual(await db.select().from(s.assignments),persisted); assert.equal(addDays('2028-02-28',1),'2028-02-29'); assert.equal(addDays('2026-12-31',1),'2027-01-01');
+ const {removeMember,removeTask,autoFixed,reshuffle}=load('services/admin.ts');
+ assert.equal(await autoFixed(),2);assert.equal((await db.select().from(s.fixed)).length,2);
+ const outcome=await removeMember('2');assert.ok(['deleted','archived'].includes(outcome));
+ const afterRemoval=await db.select({m:s.assignments.memberId,d:s.days.date}).from(s.assignments).innerJoin(s.days,eq(s.days.id,s.assignments.dayId));assert.ok(afterRemoval.filter(a=>a.d>=date).every(a=>a.m!=='2'));
+ assert.ok(await reshuffle(date,addDays(date,10))>=0);
+ assert.equal(await removeTask('cook'),'archived');assert.equal((await db.select().from(s.tasks))[0].active,false);assert.equal((await db.select().from(s.fixed)).length,0);
  console.log('OK : erreurs atomiques, mode fixe, occurrences, blocs, tirage persistant, membres actifs, corrections préservées et idempotence.');
 }finally{load('db/index.ts').closeDatabase();}
 

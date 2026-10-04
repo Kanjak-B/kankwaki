@@ -46,8 +46,16 @@ export async function currentMemberId() {
         return null;
     return memberId;
 }
-// Limite les essais de PIN par membre (mémoire du processus : protection de base).
-const attempts = new Map<string, { count: number; until: number }>();
-export function pinLocked(memberId: string) { const a = attempts.get(memberId); return !!a && a.count >= 5 && a.until > Date.now(); }
-export function pinFailed(memberId: string) { const a = attempts.get(memberId); const count = a && a.until > Date.now() ? a.count + 1 : 1; attempts.set(memberId, { count, until: Date.now() + 10 * 60 * 1000 }); }
-export function pinSucceeded(memberId: string) { attempts.delete(memberId); }
+// Hash factice : vérifier un mot de passe même si le compte n'existe pas (temps de réponse constant).
+const DUMMY_HASH = 'a'.repeat(32) + ':' + 'b'.repeat(128);
+export function verifyPasswordOrDummy(password: string, hash: string | undefined) { const ok = verifyPassword(password, hash ?? DUMMY_HASH); return !!hash && ok; }
+export async function isAdmin() {
+    const cookie = (await cookies()).get('admin-session')?.value;
+    if (!cookie)
+        return false;
+    const [payload, sig] = cookie.split('.');
+    if (!payload || !sig)
+        return false;
+    const a = Buffer.from(sig), b = Buffer.from(sign(payload));
+    return a.length === b.length && timingSafeEqual(a, b) && Number(payload) > Date.now();
+}

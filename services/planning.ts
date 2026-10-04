@@ -4,7 +4,8 @@ import { database } from '@/db';
 import * as s from '@/db/schema';
 import { addDays, today } from '@/lib/dates';
 import { availableOn, distribute, recentLoad } from '@/services/fairness';
-export async function generatePlanning(initial = false) {
+// initial : démarre le planning ; force : prolonge d'un bloc immédiatement (sans attendre la fin du bloc courant).
+export async function generatePlanning(initial = false, force = false) {
     const db = database();
     return db.transaction(async (tx) => {
         const config = await tx.select().from(s.configs).get();
@@ -18,7 +19,7 @@ export async function generatePlanning(initial = false) {
         const existing = await tx.select().from(s.days).orderBy(asc(s.days.date));
         const last = existing.at(-1)?.date;
         const current = today(house.timezone);
-        if (!initial && last && current < last)
+        if (!initial && !force && last && current < last)
             return 0;
         if (initial && existing.length)
             throw new Error('Le planning est déjà démarré.');
@@ -52,7 +53,7 @@ export async function generatePlanning(initial = false) {
                 generated++;
             }
             start = addDays(start, config.generationDays);
-        } while (!initial && addDays(start, -1) <= current);
+        } while (!initial && !force && addDays(start, -1) <= current);
         if (initial)
             await tx.update(s.configs).set({ active: true }).where(eq(s.configs.id, config.id));
         return generated;

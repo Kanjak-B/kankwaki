@@ -1,0 +1,1 @@
+export default function Loading() { return <div className="app"><div className="skeleton sk-bar"/><div className="split"><div className="skeleton sk-cal"/><div className="stack"><div className="skeleton sk-title"/><div className="skeleton sk-row"/><div className="skeleton sk-row"/><div className="skeleton sk-row"/></div></div></div>; }

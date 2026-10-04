@@ -10,7 +10,8 @@
     "db:generate": "drizzle-kit generate",
     "db:push": "drizzle-kit push",
     "db:setup": "node --env-file=.env.local scripts/setup.mjs",
-    "test": "node scripts/test-planning.mjs"
+    "test": "node scripts/test-planning.mjs",
+    "db:clean": "node --env-file=.env.local scripts/clean-db.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",

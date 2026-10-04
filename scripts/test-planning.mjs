@@ -28,7 +28,7 @@ try{
  const persisted=await db.select().from(s.assignments); assert.equal(await generatePlanning(),0); assert.deepEqual(await db.select().from(s.assignments),persisted); assert.equal(addDays('2028-02-28',1),'2028-02-29'); assert.equal(addDays('2026-12-31',1),'2027-01-01');
  const {removeMember,removeTask,autoFixed,reshuffle}=load('services/admin.ts');
  assert.equal(await autoFixed(),2);assert.equal((await db.select().from(s.fixed)).length,2);
- const outcome=await removeMember('2');assert.ok(['deleted','archived'].includes(outcome));
+ const {outcome}=await removeMember('2');assert.ok(['deleted','archived'].includes(outcome));
  const afterRemoval=await db.select({m:s.assignments.memberId,d:s.days.date}).from(s.assignments).innerJoin(s.days,eq(s.days.id,s.assignments.dayId));assert.ok(afterRemoval.filter(a=>a.d>=date).every(a=>a.m!=='2'));
  assert.ok(await reshuffle(date,addDays(date,10))>=0);
  assert.equal(await removeTask('cook'),'archived');assert.equal((await db.select().from(s.tasks))[0].active,false);assert.equal((await db.select().from(s.fixed)).length,0);
@@ -41,6 +41,14 @@ try{
  const tomorrow='2099-06-01';await db.insert(s.days).values({id:'tmr',houseId:'home',date:tomorrow,createdAt:now});await db.insert(s.assignments).values({id:'tmr1',dayId:'tmr',occurrenceId:'tidy:1',memberId:'0',taskName:'Ranger',label:'#1',createdAt:now,updatedAt:now});
  assert.equal(await declareAbsence('0',tomorrow,addDays(tomorrow,3)),1);assert.notEqual((await db.select().from(s.assignments).where(eq(s.assignments.id,'tmr1')))[0].memberId,'0');assert.equal((await db.select().from(s.absences)).length,1);
  await assert.rejects(()=>declareAbsence('0',tomorrow,date),/précède/);}
+ {const {syncFuture}=load('services/sync.ts'),{isLocked,registerFailure,clearFailures}=load('services/throttle.ts'),{logActivity,recentActivity}=load('services/activity.ts');
+ const future=async()=>{const rows=await db.select({d:s.days.date,o:s.assignments.occurrenceId,m:s.assignments.memberId}).from(s.assignments).innerJoin(s.days,eq(s.days.id,s.assignments.dayId));return rows.filter(r=>r.d>=date);};
+ const first=await syncFuture();assert.ok(first.added>0);const fdays=(await db.select().from(s.days)).filter(d=>d.date>=date);const rows1=await future();assert.ok(rows1.filter(r=>r.o==='tidy:1').length>=fdays.length);
+ assert.deepEqual(await syncFuture(),{added:0,removed:0,moved:0});
+ await db.update(s.members).set({active:false}).where(eq(s.members.id,'a'));const second=await syncFuture();assert.ok((await future()).every(r=>r.m!=='a'));assert.equal((await future()).filter(r=>r.o==='tidy:1').length,fdays.length);void second;
+ const before=(await db.select().from(s.days)).length;assert.equal(await generatePlanning(false,true),3);assert.equal((await db.select().from(s.days)).length,before+3);
+ for(let i=0;i<5;i++)await registerFailure('k');assert.equal(await isLocked('k'),true);await clearFailures('k');assert.equal(await isLocked('k'),false);
+ await logActivity(db,'x','test','message');assert.equal((await recentActivity(5)).length,1);}
  console.log('OK : erreurs atomiques, mode fixe, occurrences, blocs, tirage persistant, membres actifs, corrections préservées et idempotence.');
 }finally{load('db/index.ts').closeDatabase();}
 

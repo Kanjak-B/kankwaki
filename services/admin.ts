@@ -4,53 +4,47 @@ import { database } from '@/db';
 import * as s from '@/db/schema';
 import { today } from '@/lib/dates';
 import { availableOn, distribute, recentLoad, type Tx } from '@/services/fairness';
+import { syncFutureTx } from '@/services/sync';
 async function currentDate(tx: Tx) { return today((await tx.select().from(s.houses).get())?.timezone || 'Africa/Johannesburg'); }
 function shuffle<T>(list: T[]) { const copy = [...list]; for (let i = copy.length - 1; i > 0; i--) { const j = randomInt(i + 1); [copy[i], copy[j]] = [copy[j], copy[i]]; } return copy; }
 // Retire un membre : ses tâches à venir sont redistribuées, l'historique est conservé (membre alors désactivé).
 export async function removeMember(id: string) {
     return database().transaction(async (tx) => {
+        const member = await tx.select().from(s.members).where(eq(s.members.id, id)).get();
+        if (!member)
+            throw new Error('Membre introuvable.');
         const current = await currentDate(tx);
         const others = (await tx.select().from(s.members).where(eq(s.members.active, true))).filter(m => m.id !== id);
-        const mine = await tx.select({ id: s.assignments.id, date: s.days.date }).from(s.assignments).innerJoin(s.days, eq(s.days.id, s.assignments.dayId)).where(eq(s.assignments.memberId, id));
-        const future = mine.filter(a => a.date >= current);
+        const future = (await tx.select({ id: s.assignments.id, done: s.assignments.doneAt }).from(s.assignments).innerJoin(s.days, eq(s.days.id, s.assignments.dayId)).where(and(eq(s.assignments.memberId, id), gte(s.days.date, current)))).filter(a => !a.done);
         if (future.length && !others.length)
             throw new Error('Ajoutez un autre membre actif avant de retirer celui-ci : ses tâches à venir doivent être redistribuées.');
-        const load = new Map(others.map(o => [o.id, 0]));
-        const upcoming = await tx.select({ memberId: s.assignments.memberId }).from(s.assignments).innerJoin(s.days, eq(s.days.id, s.assignments.dayId)).where(gte(s.days.date, current));
-        for (const a of upcoming)
-            if (load.has(a.memberId))
-                load.set(a.memberId, load.get(a.memberId)! + 1);
-        for (const a of future) {
-            const [target] = [...load.entries()].sort((x, y) => x[1] - y[1]);
-            await tx.update(s.assignments).set({ memberId: target[0], updatedAt: new Date().toISOString() }).where(eq(s.assignments.id, a.id));
-            load.set(target[0], target[1] + 1);
-        }
+        await tx.update(s.members).set({ active: false, pinHash: null, calendarToken: null, updatedAt: new Date().toISOString() }).where(eq(s.members.id, id));
         await tx.delete(s.fixed).where(eq(s.fixed.memberId, id));
-        if (mine.length > future.length) {
-            await tx.update(s.members).set({ active: false, pinHash: null, updatedAt: new Date().toISOString() }).where(eq(s.members.id, id));
-            return 'archived' as const;
-        }
+        const moved = await syncFutureTx(tx);
+        const remaining = await tx.select({ id: s.assignments.id }).from(s.assignments).where(eq(s.assignments.memberId, id)).limit(1);
+        if (remaining.length)
+            return { outcome: 'archived' as const, moved: moved.moved };
+        await tx.delete(s.absences).where(eq(s.absences.memberId, id));
         await tx.delete(s.members).where(eq(s.members.id, id));
-        return 'deleted' as const;
+        return { outcome: 'deleted' as const, moved: moved.moved };
     });
 }
 // Supprime une tâche : les occurrences à venir disparaissent, l'historique est conservé (tâche alors désactivée).
 export async function removeTask(id: string) {
     return database().transaction(async (tx) => {
-        const current = await currentDate(tx);
+        const task = await tx.select().from(s.tasks).where(eq(s.tasks.id, id)).get();
+        if (!task)
+            throw new Error('Tâche introuvable.');
         const occurrenceIds = (await tx.select({ id: s.occurrences.id }).from(s.occurrences).where(eq(s.occurrences.taskId, id))).map(o => o.id);
-        if (occurrenceIds.length) {
-            const linked = await tx.select({ id: s.assignments.id, date: s.days.date }).from(s.assignments).innerJoin(s.days, eq(s.days.id, s.assignments.dayId)).where(inArray(s.assignments.occurrenceId, occurrenceIds));
-            const future = linked.filter(a => a.date >= current).map(a => a.id);
-            if (future.length)
-                await tx.delete(s.assignments).where(inArray(s.assignments.id, future));
+        await tx.update(s.tasks).set({ active: false, updatedAt: new Date().toISOString() }).where(eq(s.tasks.id, id));
+        if (occurrenceIds.length)
             await tx.delete(s.fixed).where(inArray(s.fixed.occurrenceId, occurrenceIds));
-            if (linked.length > future.length) {
-                await tx.update(s.tasks).set({ active: false, updatedAt: new Date().toISOString() }).where(eq(s.tasks.id, id));
-                return 'archived' as const;
-            }
+        await syncFutureTx(tx);
+        const remaining = occurrenceIds.length ? await tx.select({ id: s.assignments.id }).from(s.assignments).where(inArray(s.assignments.occurrenceId, occurrenceIds)).limit(1) : [];
+        if (remaining.length)
+            return 'archived' as const;
+        if (occurrenceIds.length)
             await tx.delete(s.occurrences).where(inArray(s.occurrences.id, occurrenceIds));
-        }
         await tx.delete(s.tasks).where(eq(s.tasks.id, id));
         return 'deleted' as const;
     });
@@ -137,3 +131,9 @@ export async function declareAbsence(memberId: string, startDate: string, endDat
     });
 }
 export async function removeAbsence(id: string) { await database().delete(s.absences).where(eq(s.absences.id, id)); }
+// Sauvegarde complète (sans secrets) pour export JSON.
+export async function exportData() {
+    const db = database();
+    const [houses, members, tasks, occurrences, configs, fixed, days, assignments, absences, activity] = await Promise.all([db.select().from(s.houses), db.select().from(s.members), db.select().from(s.tasks), db.select().from(s.occurrences), db.select().from(s.configs), db.select().from(s.fixed), db.select().from(s.days), db.select().from(s.assignments), db.select().from(s.absences), db.select().from(s.activity)]);
+    return { exportedAt: new Date().toISOString(), version: 1, houses, members: members.map(m => ({ id: m.id, houseId: m.houseId, name: m.name, icon: m.icon, active: m.active, createdAt: m.createdAt, updatedAt: m.updatedAt, hasPin: !!m.pinHash })), tasks, occurrences, configs, fixed, days, assignments, absences, activity };
+}

@@ -1,11 +1,12 @@
+import { MEMBER_ICONS, isMemberIcon } from '@/components/icons';
 export const PALETTE = 6;
-export function Avatar({ name, emoji, color, size = 'md' }: {
+export function Avatar({ name, icon, color, size = 'md' }: {
     name: string;
-    emoji?: string | null;
+    icon?: string | null;
     color: number;
     size?: 'sm' | 'md' | 'lg';
 }) {
-    return <span className={`avatar av-${size} m${color}`} aria-hidden="true">{emoji || name.slice(0, 1).toUpperCase()}</span>;
+    return <span className={`avatar av-${size} m${color}`} aria-hidden="true">{isMemberIcon(icon) ? (() => { const Glyph = MEMBER_ICONS[icon].icon; return <Glyph size={size === 'lg' ? 28 : size === 'md' ? 19 : 13} strokeWidth={2}/>; })() : name.slice(0, 1).toUpperCase()}</span>;
 }
 // Anneau de progression (SVG) : value / max.
 export function Ring({ value, max, size = 132, label }: {

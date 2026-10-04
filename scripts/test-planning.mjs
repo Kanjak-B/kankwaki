@@ -1,0 +1,33 @@
+import ts from 'typescript';
+import { readFileSync,existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { resolve,dirname } from 'node:path';
+import assert from 'node:assert/strict';
+
+const require=createRequire(import.meta.url),cache=new Map();
+function load(path){path=resolve(path); if(cache.has(path)) return cache.get(path).exports; const compiled={exports:{}}; cache.set(path,compiled); const source=ts.transpileModule(readFileSync(path,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText; function local(name){if(name.startsWith('@/')||name.startsWith('.')){const base=name.startsWith('@/')?resolve(name.slice(2)):resolve(dirname(path),name);return load(existsSync(base+'.ts')?base+'.ts':resolve(base,'index.ts'));}return require(name);} new Function('require','module','exports',source)(local,compiled,compiled.exports);return compiled.exports;}
+process.env.TURSO_DATABASE_URL='file::memory:';
+const {database}=load('db/index.ts'); const db=database(); const client=db.$client;
+try{
+ const journal=JSON.parse(readFileSync('db/migrations/meta/_journal.json','utf8')); for(const migration of journal.entries){const sql=readFileSync('db/migrations/'+migration.tag+'.sql','utf8');for(const statement of sql.split('--> statement-breakpoint')) if(statement.trim()) await client.execute(statement);}
+ const s=load('db/schema.ts'),{generatePlanning}=load('services/planning.ts'),{today,addDays}=load('lib/dates.ts'); const now=new Date().toISOString(),date=today('Africa/Johannesburg');
+ await db.insert(s.houses).values({id:'home',name:'Test',timezone:'Africa/Johannesburg'});
+ await db.insert(s.configs).values({id:'config',startDate:date,generationDays:3,mode:'FIXED',active:false});
+ await assert.rejects(()=>generatePlanning(true),/membre actif/); assert.equal((await db.select().from(s.days)).length,0);
+ await db.insert(s.members).values(['Alice','Bob','Céline'].map((name,i)=>({id:String(i),houseId:'home',name,active:true,createdAt:now,updatedAt:now})));
+ await db.insert(s.tasks).values({id:'cook',houseId:'home',name:'Cuisiner',occurrencesPerDay:2,active:true,createdAt:now,updatedAt:now});
+ await db.insert(s.occurrences).values([1,2].map(i=>({id:'cook:'+i,taskId:'cook',position:i,label:i===1?'midi':'soir'})));
+ await assert.rejects(()=>generatePlanning(true),/répartition fixe/);assert.equal((await db.select().from(s.days)).length,0);
+ await db.insert(s.fixed).values([{occurrenceId:'cook:1',memberId:'0'},{occurrenceId:'cook:2',memberId:'1'}]);
+ assert.equal(await generatePlanning(true),3);assert.equal((await db.select().from(s.assignments)).length,6);assert.equal(await generatePlanning(),0);
+ const {eq}=require('drizzle-orm');const first=(await db.select().from(s.assignments))[0];await db.update(s.assignments).set({memberId:'2'}).where(eq(s.assignments.id,first.id));
+ await db.update(s.configs).set({mode:'RANDOM'});const old=await db.select().from(s.assignments);assert.equal(await generatePlanning(),0);assert.deepEqual(await db.select().from(s.assignments),old);
+ // Simulate arrival at the last day of an existing block.
+ const days=await db.select().from(s.days);for(let i=0;i<days.length;i++)await db.update(s.days).set({date:addDays(date,i-2)}).where(eq(s.days.id,days[i].id));
+ await db.update(s.members).set({active:false}).where(eq(s.members.id,'1'));assert.equal(await generatePlanning(),3);assert.equal((await db.select().from(s.days)).length,6);assert.deepEqual((await db.select().from(s.assignments)).filter(a=>old.some(o=>o.id===a.id)),old);assert.ok((await db.select().from(s.assignments)).filter(a=>!old.some(o=>o.id===a.id)).every(a=>a.memberId!=='1'));assert.equal(await generatePlanning(),0);assert.equal((await db.select().from(s.assignments)).find(a=>a.id===first.id).memberId,'2');
+ const persisted=await db.select().from(s.assignments); assert.equal(await generatePlanning(),0); assert.deepEqual(await db.select().from(s.assignments),persisted); assert.equal(addDays('2028-02-28',1),'2028-02-29'); assert.equal(addDays('2026-12-31',1),'2027-01-01');
+ console.log('OK : erreurs atomiques, mode fixe, occurrences, blocs, tirage persistant, membres actifs, corrections préservées et idempotence.');
+}finally{load('db/index.ts').closeDatabase();}
+
+
+

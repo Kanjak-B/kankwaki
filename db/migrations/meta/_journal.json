@@ -29,6 +29,20 @@
       "when": 1791141847173,
       "tag": "0003_tranquil_black_widow",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1791143590128,
+      "tag": "0004_special_human_cannonball",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1791144323225,
+      "tag": "0005_loud_the_hunter",
+      "breakpoints": true
     }
   ]
 }

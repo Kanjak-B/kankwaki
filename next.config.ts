@@ -10,6 +10,15 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // Anciennes adresses (?view=...) → routes dédiées.
+  async redirects() {
+    return [
+      { source: '/', has: [{ type: 'query' as const, key: 'view', value: 'week' }], destination: '/semaine', permanent: true },
+      { source: '/', has: [{ type: 'query' as const, key: 'view', value: 'ranking' }], destination: '/classement', permanent: true },
+      { source: '/', has: [{ type: 'query' as const, key: 'view', value: 'me' }], destination: '/moi', permanent: true },
+      { source: '/', has: [{ type: 'query' as const, key: 'view', value: 'today' }], destination: '/', permanent: true },
+    ];
+  },
   async headers() {
     return [{ source: '/:path*', headers: securityHeaders }];
   },

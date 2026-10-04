@@ -1,12 +1,12 @@
 import { and, eq, gte, inArray, lte } from 'drizzle-orm';
-import { randomInt, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { database } from '@/db';
 import * as s from '@/db/schema';
 import { today } from '@/lib/dates';
-import { availableOn, distribute, recentLoad, type Tx } from '@/services/fairness';
-import { syncFutureTx } from '@/services/sync';
+import { addDays } from '@/lib/dates';
+import { availableOn, distribute, distributeWithFallback, recentLoad, skillMap, taskHistory, type Tx } from '@/services/fairness';
+import { assertCoverage, assertNoStranded, syncFutureTx } from '@/services/sync';
 async function currentDate(tx: Tx) { return today((await tx.select().from(s.houses).get())?.timezone || 'Africa/Johannesburg'); }
-function shuffle<T>(list: T[]) { const copy = [...list]; for (let i = copy.length - 1; i > 0; i--) { const j = randomInt(i + 1); [copy[i], copy[j]] = [copy[j], copy[i]]; } return copy; }
 // Retire un membre : ses tâches à venir sont redistribuées, l'historique est conservé (membre alors désactivé).
 export async function removeMember(id: string) {
     return database().transaction(async (tx) => {
@@ -20,7 +20,9 @@ export async function removeMember(id: string) {
             throw new Error('Ajoutez un autre membre actif avant de retirer celui-ci : ses tâches à venir doivent être redistribuées.');
         await tx.update(s.members).set({ active: false, pinHash: null, calendarToken: null, updatedAt: new Date().toISOString() }).where(eq(s.members.id, id));
         await tx.delete(s.fixed).where(eq(s.fixed.memberId, id));
+        await assertCoverage(tx);
         const moved = await syncFutureTx(tx);
+        await assertNoStranded(tx, id);
         const remaining = await tx.select({ id: s.assignments.id }).from(s.assignments).where(eq(s.assignments.memberId, id)).limit(1);
         if (remaining.length)
             return { outcome: 'archived' as const, moved: moved.moved };
@@ -52,23 +54,27 @@ export async function removeTask(id: string) {
 // Répartition de référence automatique : chaque occurrence active est donnée à tour de rôle aux membres actifs.
 export async function autoFixed() {
     return database().transaction(async (tx) => {
-        const people = shuffle(await tx.select().from(s.members).where(eq(s.members.active, true)));
+        const people = await tx.select().from(s.members).where(eq(s.members.active, true));
         if (!people.length)
             throw new Error('Ajoutez au moins un membre actif.');
         const tasks = await tx.select().from(s.tasks).where(eq(s.tasks.active, true));
         const occurrences = await tx.select().from(s.occurrences);
-        const slots = tasks.flatMap(t => occurrences.filter(o => o.taskId === t.id && o.position <= t.occurrencesPerDay));
+        const skills = await skillMap(tx);
+        const slots = tasks.flatMap(t => occurrences.filter(o => o.taskId === t.id && o.position <= t.occurrencesPerDay).map(o => ({ id: o.id, weight: t.weight, taskId: t.id, name: t.name, eligible: [...(skills.get(t.id) ?? [])].filter(id => people.some(p => p.id === id)) })));
         if (!slots.length)
             throw new Error('Ajoutez au moins une tâche active.');
+        const { picks, unplaced } = distribute(slots, people.map(p => p.id), new Map());
+        if (unplaced.length)
+            throw new Error(`Personne ne sait faire « ${slots.find(sl => sl.id === unplaced[0])?.name} » : indiquez qui peut la réaliser.`);
         await tx.delete(s.fixed);
-        for (const [i, o] of slots.entries())
-            await tx.insert(s.fixed).values({ occurrenceId: o.id, memberId: people[i % people.length].id });
+        for (const p of picks)
+            await tx.insert(s.fixed).values({ occurrenceId: p.slotId, memberId: p.memberId });
         return slots.length;
     });
 }
 // Assignations (non faites) des journées [from, to] avec leur date et le poids de leur tâche.
 async function openAssignments(tx: Tx, from: string, to: string) {
-    return tx.select({ id: s.assignments.id, memberId: s.assignments.memberId, occurrenceId: s.assignments.occurrenceId, dayId: s.assignments.dayId, doneAt: s.assignments.doneAt, date: s.days.date, weight: s.tasks.weight })
+    return tx.select({ id: s.assignments.id, memberId: s.assignments.memberId, occurrenceId: s.assignments.occurrenceId, dayId: s.assignments.dayId, taskId: s.occurrences.taskId, doneAt: s.assignments.doneAt, date: s.days.date, weight: s.tasks.weight })
         .from(s.assignments)
         .innerJoin(s.days, eq(s.days.id, s.assignments.dayId))
         .innerJoin(s.occurrences, eq(s.occurrences.id, s.assignments.occurrenceId))
@@ -86,15 +92,24 @@ export async function reshuffle(from: string, to: string) {
         const absences = await tx.select().from(s.absences);
         const rows = await openAssignments(tx, lower, to);
         const load = await recentLoad(tx, lower);
+        const skills = await skillMap(tx);
+        const everyone = people.map(p => p.id);
+        let yesterday = await taskHistory(tx, addDays(lower, -1));
         let changed = 0;
         for (const date of [...new Set(rows.map(r => r.date))].sort()) {
             const dayRows = rows.filter(r => r.date === date);
             for (const done of dayRows.filter(r => r.doneAt))
                 load.set(done.memberId, (load.get(done.memberId) ?? 0) + done.weight);
             const open = dayRows.filter(r => !r.doneAt);
-            const picks = distribute(open.map(r => ({ id: r.id, weight: r.weight })), availableOn(people, absences, date), load);
+            const inputs = open.map(r => ({ id: r.id, weight: r.weight, taskId: r.taskId, eligible: [...(skills.get(r.taskId) ?? [])].filter(id => everyone.includes(id)) }));
+            const { picks } = distributeWithFallback(inputs, availableOn(people, absences, date), everyone, load, { yesterday });
+            yesterday = new Map();
+            for (const r of dayRows.filter(x => x.doneAt))
+                yesterday.set(r.taskId, new Set([...(yesterday.get(r.taskId) ?? []), r.memberId]));
             for (const p of picks) {
                 await tx.update(s.assignments).set({ memberId: p.memberId, offered: false, updatedAt: new Date().toISOString() }).where(eq(s.assignments.id, p.slotId));
+                const taskId = open.find(r => r.id === p.slotId)!.taskId;
+                yesterday.set(taskId, new Set([...(yesterday.get(taskId) ?? []), p.memberId]));
                 changed++;
             }
         }
@@ -116,12 +131,15 @@ export async function declareAbsence(memberId: string, startDate: string, endDat
         const lower = startDate < current ? current : startDate;
         const rows = (await openAssignments(tx, lower, endDate)).filter(r => r.memberId === memberId && !r.doneAt);
         const load = await recentLoad(tx, lower);
+        const skills = await skillMap(tx);
+        const others = people.filter(p => p.id !== memberId).map(p => p.id);
         let moved = 0;
         for (const date of [...new Set(rows.map(r => r.date))].sort()) {
             const candidates = availableOn(people, absences, date, memberId);
             if (!candidates.length)
                 continue;
-            const picks = distribute(rows.filter(r => r.date === date).map(r => ({ id: r.id, weight: r.weight })), candidates, load);
+            const inputs = rows.filter(r => r.date === date).map(r => ({ id: r.id, weight: r.weight, taskId: r.taskId, eligible: [...(skills.get(r.taskId) ?? [])].filter(id => others.includes(id)) }));
+            const { picks } = distributeWithFallback(inputs, candidates, others, load);
             for (const p of picks) {
                 await tx.update(s.assignments).set({ memberId: p.memberId, offered: false, updatedAt: new Date().toISOString() }).where(eq(s.assignments.id, p.slotId));
                 moved++;

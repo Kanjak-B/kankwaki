@@ -7,29 +7,34 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { database } from '@/db';
 import * as s from '@/db/schema';
-import { createMemberSession, currentMemberId, verifyPasswordOrDummy } from '@/lib/auth';
+import { createMemberSession, currentMemberId, hashPassword, verifyPasswordOrDummy } from '@/lib/auth';
 import { addDays, today } from '@/lib/dates';
+import { normalizeUsername, validateUsername } from '@/lib/username';
 import { declareAbsence, removeAbsence } from '@/services/admin';
 import { logActivity } from '@/services/activity';
 import { clearFailures, isLocked, registerFailure } from '@/services/throttle';
+import { ensureUsernames, isUsernameTaken } from '@/services/usernames';
 // Fenêtre pendant laquelle un membre peut encore cocher / décocher une tâche passée.
 const EDIT_WINDOW_DAYS = 7;
+const SETTINGS = '/moi/reglages';
 const newToken = () => randomBytes(18).toString('hex');
+const refresh = () => revalidatePath('/', 'layout');
 export async function memberLogin(form: FormData) {
-    const memberId = String(form.get('memberId') || '').slice(0, 100), pin = String(form.get('pin') || '').slice(0, 12), key = 'member:' + memberId;
+    const username = normalizeUsername(form.get('username')).slice(0, 40), pin = String(form.get('pin') || '').slice(0, 12), key = 'member:' + username;
     if (await isLocked(key))
-        redirect('/?view=me&error=locked');
+        redirect('/connexion?error=locked');
+    await ensureUsernames();
     const db = database();
-    const member = await db.select().from(s.members).where(eq(s.members.id, memberId)).get();
+    const member = username ? await db.select().from(s.members).where(eq(s.members.username, username)).get() : undefined;
     if (!verifyPasswordOrDummy(pin, member?.active ? member.pinHash ?? undefined : undefined)) {
         await registerFailure(key);
-        redirect('/?view=me&error=1');
+        redirect('/connexion?error=1');
     }
     await clearFailures(key);
     if (!member!.calendarToken)
         await db.update(s.members).set({ calendarToken: newToken() }).where(eq(s.members.id, member!.id));
     await createMemberSession(member!.id);
-    redirect('/?view=me');
+    redirect('/moi');
 }
 export async function memberLogout() { (await cookies()).delete('member-session'); redirect('/'); }
 async function requireMember() {
@@ -63,7 +68,7 @@ export async function toggleDone(assignmentId: string) {
     if (!changed.length)
         throw new Error('Cette tâche vient de changer, rechargez la page.');
     await logActivity(db, me.id, 'done', `${me.name} ${done ? 'a fait' : 'a décoché'} « ${a.taskName}${a.label.startsWith('#') ? '' : ' · ' + a.label} » du ${date}`);
-    revalidatePath('/');
+    refresh();
 }
 // « Passer la main » : la tâche rejoint la liste à reprendre (ou en sort).
 export async function offerTask(assignmentId: string) {
@@ -77,21 +82,26 @@ export async function offerTask(assignmentId: string) {
     if (!changed.length)
         throw new Error('Cette tâche vient de changer, rechargez la page.');
     await logActivity(db, me.id, 'offer', `${me.name} ${a.offered ? 'a repris' : 'propose'} « ${a.taskName} » du ${date}`);
-    revalidatePath('/');
+    refresh();
 }
-// Reprend une tâche proposée par quelqu'un d'autre. La condition SQL empêche que deux personnes la prennent en même temps.
+// Reprend une tâche proposée par quelqu'un d'autre (si on sait la faire). La condition SQL empêche que deux personnes la prennent en même temps.
 export async function takeTask(assignmentId: string) {
     const me = await requireMember(), { a, date } = await loadAssignment(assignmentId);
     if (date < await houseToday())
         throw new Error('Cette journée est passée.');
     const db = database();
+    const occurrence = await db.select().from(s.occurrences).where(eq(s.occurrences.id, a.occurrenceId)).get();
+    const knows = occurrence ? await db.select().from(s.skills).where(and(eq(s.skills.memberId, me.id), eq(s.skills.taskId, occurrence.taskId))).get() : undefined;
+    if (!knows)
+        throw new Error('Vous ne savez pas faire cette tâche : demandez à l’administrateur de vous l’ajouter.');
     const changed = await db.update(s.assignments).set({ memberId: me.id, offered: false, updatedAt: new Date().toISOString() }).where(and(eq(s.assignments.id, a.id), eq(s.assignments.offered, true), isNull(s.assignments.doneAt))).returning({ id: s.assignments.id });
     if (!changed.length)
         throw new Error('Cette tâche n’est plus disponible.');
     await logActivity(db, me.id, 'take', `${me.name} a pris « ${a.taskName} » du ${date}`);
-    revalidatePath('/');
+    refresh();
 }
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date invalide.');
+const back = (kind: 'info' | 'error', message: string): never => redirect(`${SETTINGS}?${kind}=${encodeURIComponent(message)}`);
 export async function addMyAbsence(form: FormData) {
     const me = await requireMember();
     let message = '';
@@ -104,10 +114,10 @@ export async function addMyAbsence(form: FormData) {
         await logActivity(database(), me.id, 'absence', `${me.name} sera absent(e) du ${from} au ${to} (${moved} tâche(s) redistribuée(s))`);
     }
     catch (error) {
-        redirect('/?view=me&error=' + encodeURIComponent(error instanceof z.ZodError ? 'Dates invalides.' : error instanceof Error ? error.message : 'Action impossible.'));
+        back('error', error instanceof z.ZodError ? 'Dates invalides.' : error instanceof Error ? error.message : 'Action impossible.');
     }
-    revalidatePath('/');
-    redirect('/?view=me&info=' + encodeURIComponent(message));
+    refresh();
+    back('info', message);
 }
 export async function deleteMyAbsence(absenceId: string) {
     const me = await requireMember();
@@ -116,11 +126,52 @@ export async function deleteMyAbsence(absenceId: string) {
         throw new Error('Action impossible.');
     await removeAbsence(absence.id);
     await logActivity(database(), me.id, 'absence', `${me.name} a annulé une absence`);
-    revalidatePath('/');
+    refresh();
 }
 // Change le lien d'abonnement au calendrier (l'ancien cesse de fonctionner).
 export async function regenerateCalendarLink() {
     const me = await requireMember();
     await database().update(s.members).set({ calendarToken: newToken() }).where(eq(s.members.id, me.id));
-    revalidatePath('/');
+    refresh();
+}
+// Le membre choisit son identifiant de connexion.
+export async function updateMyUsername(form: FormData) {
+    const me = await requireMember();
+    try {
+        const username = validateUsername(form.get('username'));
+        if (username !== me.username) {
+            const db = database();
+            if (await isUsernameTaken(db, username, me.id))
+                throw new Error('Cet identifiant est déjà pris.');
+            await db.update(s.members).set({ username, updatedAt: new Date().toISOString() }).where(eq(s.members.id, me.id));
+            await logActivity(db, me.id, 'member', `${me.name} a changé son identifiant`);
+        }
+    }
+    catch (error) {
+        back('error', error instanceof Error ? error.message : 'Action impossible.');
+    }
+    refresh();
+    back('info', 'Identifiant enregistré.');
+}
+// Le membre change son code (il doit connaître l'ancien).
+export async function changeMyPin(form: FormData) {
+    const me = await requireMember(), key = 'member:' + me.username;
+    try {
+        if (await isLocked(key))
+            throw new Error('Trop d’essais. Réessayez dans 10 minutes.');
+        if (!verifyPasswordOrDummy(String(form.get('current') || '').slice(0, 12), me.pinHash ?? undefined)) {
+            await registerFailure(key);
+            throw new Error('Le code actuel est incorrect.');
+        }
+        const next = z.string().regex(/^\d{4,6}$/, 'Le nouveau code doit contenir 4 à 6 chiffres.').parse(String(form.get('next') || ''));
+        if (next !== String(form.get('confirm') || ''))
+            throw new Error('La confirmation ne correspond pas.');
+        await clearFailures(key);
+        await database().update(s.members).set({ pinHash: hashPassword(next), updatedAt: new Date().toISOString() }).where(eq(s.members.id, me.id));
+        await logActivity(database(), me.id, 'member', `${me.name} a changé son code`);
+    }
+    catch (error) {
+        back('error', error instanceof z.ZodError ? error.issues[0].message : error instanceof Error ? error.message : 'Action impossible.');
+    }
+    back('info', 'Code modifié.');
 }

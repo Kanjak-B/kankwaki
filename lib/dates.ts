@@ -20,3 +20,5 @@ export function monthGrid(month: string) {
 }
 export function diffDays(from: string, to: string) { return Math.round((Date.parse(to + 'T12:00:00Z') - Date.parse(from + 'T12:00:00Z')) / 86400000); }
 export function timeLabel(iso: string, timezone: string) { return new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: timezone }).format(new Date(iso)).replace('.', ''); }
+export function weekDaysOf(weekStart: string) { return Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)); }
+export function lastOfMonth(month: string) { return addDays(addMonths(month, 1), -1); }

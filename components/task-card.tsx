@@ -4,11 +4,13 @@ import { ActionButton, DoneToggle } from '@/components/action-buttons';
 import { offerTask, takeTask, toggleDone } from '@/app/member/actions';
 import type { Entry } from '@/services/stats';
 export type Person = { id: string; name: string; icon: string | null; color: number };
-export function TaskCard({ entry, owner, mineId, current }: {
+export function TaskCard({ entry, owner, mineId, current, knows = true }: {
     entry: Entry;
     owner?: Person;
     mineId?: string;
     current: string;
+    /** Le membre connecté sait-il faire cette tâche ? (pour la reprise) */
+    knows?: boolean;
 }) {
     const mine = entry.memberId === mineId, started = entry.date <= current, upcoming = entry.date >= current;
     const cls = ['task', entry.done && 'is-done', entry.offered && 'is-offered', mine && 'is-mine', 'm' + (owner?.color ?? 0)].filter(Boolean).join(' ');
@@ -21,7 +23,8 @@ export function TaskCard({ entry, owner, mineId, current }: {
         <div className="task-side">
             {owner && !mine && <span className="who"><Avatar name={owner.name} icon={owner.icon} color={owner.color} size="sm"/>{owner.name}</span>}
             {mine && !entry.done && upcoming && <ActionButton run={offerTask.bind(null, entry.id)}>{entry.offered ? 'Annuler' : 'Passer la main'}</ActionButton>}
-            {!mine && entry.offered && mineId && !entry.done && upcoming && <ActionButton className="pill pill-solid" run={takeTask.bind(null, entry.id)}>Prendre</ActionButton>}
+            {!mine && entry.offered && mineId && !entry.done && upcoming && !knows && <span className="hint-inline" title="Cette tâche ne fait pas partie de vos compétences">Hors compétences</span>}
+            {!mine && entry.offered && mineId && !entry.done && upcoming && knows && <ActionButton className="pill pill-solid" run={takeTask.bind(null, entry.id)}>Prendre</ActionButton>}
         </div>
     </article>;
 }

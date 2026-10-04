@@ -33,7 +33,11 @@ try{
  assert.ok(await reshuffle(date,addDays(date,10))>=0);
  assert.equal(await removeTask('cook'),'archived');assert.equal((await db.select().from(s.tasks))[0].active,false);assert.equal((await db.select().from(s.fixed)).length,0);
  {const {distribute,availableOn}=load('services/fairness.ts'),{streak}=load('services/stats.ts'),{declareAbsence}=load('services/admin.ts');
- const load3=new Map();const picks=distribute([{id:'a',weight:3},{id:'b',weight:1},{id:'c',weight:1},{id:'d',weight:1}],['x','y'],load3);assert.equal(picks.length,4);assert.equal(load3.get('x'),3);assert.equal(load3.get('y'),3);
+ const load3=new Map();const {picks}=distribute([{id:'a',weight:3},{id:'b',weight:1},{id:'c',weight:1},{id:'d',weight:1}],['x','y'],load3);assert.equal(picks.length,4);assert.equal(load3.get('x'),3);assert.equal(load3.get('y'),3);
+ for(let i=0;i<60;i++){const {picks:p}=distribute([{id:'h1',weight:5},{id:'h2',weight:5},{id:'l1',weight:1},{id:'l2',weight:1}],['x','y'],new Map());const owner=Object.fromEntries(p.map(q=>[q.slotId,q.memberId]));assert.notEqual(owner.h1,owner.h2);}
+ for(let i=0;i<60;i++){const {picks:p,unplaced}=distribute([{id:'s1',weight:2,eligible:['x']},{id:'s2',weight:2,eligible:['y','z']},{id:'s3',weight:1,eligible:['q']}],['x','y','z'],new Map());assert.deepEqual(unplaced,['s3']);assert.equal(p.find(q=>q.slotId==='s1').memberId,'x');assert.notEqual(p.find(q=>q.slotId==='s2').memberId,'x');}
+ {const lo=new Map([['x',0],['y',50]]);const {picks:p}=distribute([{id:'t',weight:3}],['x','y'],lo);assert.equal(p[0].memberId,'x');}
+ {let again=0;for(let i=0;i<80;i++){const {picks:p}=distribute([{id:'r',weight:2,taskId:'T'}],['x','y'],new Map(),{yesterday:new Map([['T',new Set(['x'])]])});if(p[0].memberId==='x')again++;}assert.equal(again,0);}
  assert.deepEqual(availableOn([{id:'1'},{id:'2'}],[{memberId:'1',startDate:'2030-01-01',endDate:'2030-01-05'}],'2030-01-03'),['2']);assert.deepEqual(availableOn([{id:'1'}],[{memberId:'1',startDate:'2030-01-01',endDate:'2030-01-05'}],'2030-01-03'),['1']);
  const e=(d,done)=>({memberId:'m',date:d,done});assert.equal(streak([e('2030-01-01',true),e('2030-01-02',true),e('2030-01-03',false)],'m','2030-01-03'),2);assert.equal(streak([e('2030-01-01',false),e('2030-01-02',true),e('2030-01-03',true)],'m','2030-01-03'),2);
  await db.insert(s.members).values(['a','b'].map(id=>({id,houseId:'home',name:id,active:true,createdAt:now,updatedAt:now})));
@@ -44,9 +48,15 @@ try{
  {const {syncFuture}=load('services/sync.ts'),{isLocked,registerFailure,clearFailures}=load('services/throttle.ts'),{logActivity,recentActivity}=load('services/activity.ts');
  const future=async()=>{const rows=await db.select({d:s.days.date,o:s.assignments.occurrenceId,m:s.assignments.memberId}).from(s.assignments).innerJoin(s.days,eq(s.days.id,s.assignments.dayId));return rows.filter(r=>r.d>=date);};
  const first=await syncFuture();assert.ok(first.added>0);const fdays=(await db.select().from(s.days)).filter(d=>d.date>=date);const rows1=await future();assert.ok(rows1.filter(r=>r.o==='tidy:1').length>=fdays.length);
- assert.deepEqual(await syncFuture(),{added:0,removed:0,moved:0});
+ assert.deepEqual(await syncFuture(),{added:0,removed:0,moved:0,unplaced:0});
  await db.update(s.members).set({active:false}).where(eq(s.members.id,'a'));const second=await syncFuture();assert.ok((await future()).every(r=>r.m!=='a'));assert.equal((await future()).filter(r=>r.o==='tidy:1').length,fdays.length);void second;
- const before=(await db.select().from(s.days)).length;assert.equal(await generatePlanning(false,true),3);assert.equal((await db.select().from(s.days)).length,before+3);
+ await db.update(s.members).set({active:true}).where(eq(s.members.id,'a'));
+ await db.delete(s.skills).where(eq(s.skills.taskId,'tidy'));await db.insert(s.skills).values({memberId:'b',taskId:'tidy'});
+ await syncFuture();assert.ok((await future()).filter(r=>r.o==='tidy:1').every(r=>r.m==='b'));
+ await db.delete(s.skills).where(eq(s.skills.taskId,'tidy'));await db.insert(s.skills).values({memberId:'1',taskId:'tidy'});
+ await assert.rejects(()=>generatePlanning(false,true),/Personne ne sait faire/);
+ await db.delete(s.skills).where(eq(s.skills.taskId,'tidy'));await db.insert(s.skills).values({memberId:'b',taskId:'tidy'});
+ const before=(await db.select().from(s.days)).length;assert.equal(await generatePlanning(false,true),3);assert.ok((await db.select({m:s.assignments.memberId,o:s.assignments.occurrenceId}).from(s.assignments)).filter(r=>r.o==='tidy:1').slice(-3).every(r=>r.m==='b'));assert.equal((await db.select().from(s.days)).length,before+3);
  for(let i=0;i<5;i++)await registerFailure('k');assert.equal(await isLocked('k'),true);await clearFailures('k');assert.equal(await isLocked('k'),false);
  await logActivity(db,'x','test','message');assert.equal((await recentActivity(5)).length,1);}
  console.log('OK : erreurs atomiques, mode fixe, occurrences, blocs, tirage persistant, membres actifs, corrections préservées et idempotence.');

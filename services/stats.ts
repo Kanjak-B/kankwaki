@@ -2,16 +2,16 @@ import { eq, gte } from 'drizzle-orm';
 import { database } from '@/db';
 import * as s from '@/db/schema';
 import { addDays } from '@/lib/dates';
-export type Entry = { id: string; memberId: string; date: string; taskName: string; label: string; weight: number; done: boolean; offered: boolean };
+export type Entry = { id: string; memberId: string; taskId: string; date: string; taskName: string; label: string; weight: number; done: boolean; offered: boolean };
 // Toutes les assignations depuis `since`, avec date et poids de la tâche.
 export async function entriesSince(since: string): Promise<Entry[]> {
-    const rows = await database().select({ id: s.assignments.id, memberId: s.assignments.memberId, date: s.days.date, taskName: s.assignments.taskName, label: s.assignments.label, weight: s.tasks.weight, doneAt: s.assignments.doneAt, offered: s.assignments.offered })
+    const rows = await database().select({ id: s.assignments.id, memberId: s.assignments.memberId, taskId: s.occurrences.taskId, date: s.days.date, taskName: s.assignments.taskName, label: s.assignments.label, weight: s.tasks.weight, doneAt: s.assignments.doneAt, offered: s.assignments.offered })
         .from(s.assignments)
         .innerJoin(s.days, eq(s.days.id, s.assignments.dayId))
         .innerJoin(s.occurrences, eq(s.occurrences.id, s.assignments.occurrenceId))
         .innerJoin(s.tasks, eq(s.tasks.id, s.occurrences.taskId))
         .where(gte(s.days.date, since));
-    return rows.map(r => ({ id: r.id, memberId: r.memberId, date: r.date, taskName: r.taskName, label: r.label, weight: r.weight, done: !!r.doneAt, offered: r.offered }));
+    return rows.map(r => ({ id: r.id, memberId: r.memberId, taskId: r.taskId, date: r.date, taskName: r.taskName, label: r.label, weight: r.weight, done: !!r.doneAt, offered: r.offered }));
 }
 // Série : jours consécutifs (en remontant depuis aujourd'hui) où toutes les tâches de la personne sont faites.
 // Les jours sans tâche sont neutres ; la journée en cours ne casse pas la série tant qu'elle n'est pas terminée.

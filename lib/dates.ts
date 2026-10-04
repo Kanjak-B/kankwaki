@@ -6,3 +6,15 @@ export function startOfWeek(date: string) { return addDays(date, -((new Date(dat
 export function weekdayShort(date: string) { return new Intl.DateTimeFormat('fr-FR', { weekday: 'short', timeZone: 'UTC' }).format(new Date(date + 'T12:00:00Z')).replace('.', ''); }
 export function dayMonth(date: string) { return new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(date + 'T12:00:00Z')).replace('.', ''); }
 export function weekRange(start: string) { return dayMonth(start) + ' – ' + dayMonth(addDays(start, 6)); }
+export function monthStart(date: string) { return date.slice(0, 7) + '-01'; }
+export function addMonths(month: string, count: number) { const d = new Date(month + 'T12:00:00Z'); d.setUTCMonth(d.getUTCMonth() + count, 1); return d.toISOString().slice(0, 10); }
+export function monthLabel(month: string) { return new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(month + 'T12:00:00Z')); }
+// Semaines (lundi → dimanche) d'un mois ; les jours hors du mois valent null.
+export function monthGrid(month: string) {
+    const cells: (string | null)[] = Array(((new Date(month + 'T12:00:00Z').getUTCDay() + 6) % 7)).fill(null);
+    for (let d = month; d.slice(0, 7) === month.slice(0, 7); d = addDays(d, 1))
+        cells.push(d);
+    while (cells.length % 7)
+        cells.push(null);
+    return Array.from({ length: cells.length / 7 }, (_, i) => cells.slice(i * 7, i * 7 + 7));
+}

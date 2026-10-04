@@ -1,9 +1,9 @@
 import { and, eq, gte, inArray, lte } from 'drizzle-orm';
-import { randomInt } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { database } from '@/db';
 import * as s from '@/db/schema';
 import { today } from '@/lib/dates';
-type Tx = Parameters<Parameters<ReturnType<typeof database>['transaction']>[0]>[0];
+import { availableOn, distribute, recentLoad, type Tx } from '@/services/fairness';
 async function currentDate(tx: Tx) { return today((await tx.select().from(s.houses).get())?.timezone || 'Africa/Johannesburg'); }
 function shuffle<T>(list: T[]) { const copy = [...list]; for (let i = copy.length - 1; i > 0; i--) { const j = randomInt(i + 1); [copy[i], copy[j]] = [copy[j], copy[i]]; } return copy; }
 // Retire un membre : ses tâches à venir sont redistribuées, l'historique est conservé (membre alors désactivé).
@@ -72,7 +72,16 @@ export async function autoFixed() {
         return slots.length;
     });
 }
-// Mélange équitablement les assignations des journées de [from, to] qui ne sont pas passées.
+// Assignations (non faites) des journées [from, to] avec leur date et le poids de leur tâche.
+async function openAssignments(tx: Tx, from: string, to: string) {
+    return tx.select({ id: s.assignments.id, memberId: s.assignments.memberId, occurrenceId: s.assignments.occurrenceId, dayId: s.assignments.dayId, doneAt: s.assignments.doneAt, date: s.days.date, weight: s.tasks.weight })
+        .from(s.assignments)
+        .innerJoin(s.days, eq(s.days.id, s.assignments.dayId))
+        .innerJoin(s.occurrences, eq(s.occurrences.id, s.assignments.occurrenceId))
+        .innerJoin(s.tasks, eq(s.tasks.id, s.occurrences.taskId))
+        .where(and(gte(s.days.date, from), lte(s.days.date, to)));
+}
+// Mélange équitablement (charge, poids, absences) les assignations non faites des journées de [from, to] non passées.
 export async function reshuffle(from: string, to: string) {
     return database().transaction(async (tx) => {
         const current = await currentDate(tx);
@@ -80,16 +89,51 @@ export async function reshuffle(from: string, to: string) {
         const people = await tx.select().from(s.members).where(eq(s.members.active, true));
         if (!people.length)
             throw new Error('Ajoutez au moins un membre actif.');
-        const dayRows = await tx.select().from(s.days).where(and(gte(s.days.date, lower), lte(s.days.date, to)));
+        const absences = await tx.select().from(s.absences);
+        const rows = await openAssignments(tx, lower, to);
+        const load = await recentLoad(tx, lower);
         let changed = 0;
-        for (const day of dayRows) {
-            const list = shuffle(await tx.select().from(s.assignments).where(eq(s.assignments.dayId, day.id)));
-            const order = shuffle(people);
-            for (const [i, a] of list.entries()) {
-                await tx.update(s.assignments).set({ memberId: order[i % order.length].id, updatedAt: new Date().toISOString() }).where(eq(s.assignments.id, a.id));
+        for (const date of [...new Set(rows.map(r => r.date))].sort()) {
+            const dayRows = rows.filter(r => r.date === date);
+            for (const done of dayRows.filter(r => r.doneAt))
+                load.set(done.memberId, (load.get(done.memberId) ?? 0) + done.weight);
+            const open = dayRows.filter(r => !r.doneAt);
+            const picks = distribute(open.map(r => ({ id: r.id, weight: r.weight })), availableOn(people, absences, date), load);
+            for (const p of picks) {
+                await tx.update(s.assignments).set({ memberId: p.memberId, offered: false, updatedAt: new Date().toISOString() }).where(eq(s.assignments.id, p.slotId));
                 changed++;
             }
         }
         return changed;
     });
 }
+// Déclare une absence et redistribue les tâches à venir (non faites) de la personne sur la période.
+export async function declareAbsence(memberId: string, startDate: string, endDate: string) {
+    if (endDate < startDate)
+        throw new Error('La date de fin précède la date de début.');
+    return database().transaction(async (tx) => {
+        const current = await currentDate(tx);
+        const member = await tx.select().from(s.members).where(eq(s.members.id, memberId)).get();
+        if (!member)
+            throw new Error('Membre introuvable.');
+        await tx.insert(s.absences).values({ id: randomUUID(), memberId, startDate, endDate, createdAt: new Date().toISOString() });
+        const people = await tx.select().from(s.members).where(eq(s.members.active, true));
+        const absences = await tx.select().from(s.absences);
+        const lower = startDate < current ? current : startDate;
+        const rows = (await openAssignments(tx, lower, endDate)).filter(r => r.memberId === memberId && !r.doneAt);
+        const load = await recentLoad(tx, lower);
+        let moved = 0;
+        for (const date of [...new Set(rows.map(r => r.date))].sort()) {
+            const candidates = availableOn(people, absences, date, memberId);
+            if (!candidates.length)
+                continue;
+            const picks = distribute(rows.filter(r => r.date === date).map(r => ({ id: r.id, weight: r.weight })), candidates, load);
+            for (const p of picks) {
+                await tx.update(s.assignments).set({ memberId: p.memberId, offered: false, updatedAt: new Date().toISOString() }).where(eq(s.assignments.id, p.slotId));
+                moved++;
+            }
+        }
+        return moved;
+    });
+}
+export async function removeAbsence(id: string) { await database().delete(s.absences).where(eq(s.absences.id, id)); }

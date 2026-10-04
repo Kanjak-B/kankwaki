@@ -32,6 +32,15 @@ try{
  const afterRemoval=await db.select({m:s.assignments.memberId,d:s.days.date}).from(s.assignments).innerJoin(s.days,eq(s.days.id,s.assignments.dayId));assert.ok(afterRemoval.filter(a=>a.d>=date).every(a=>a.m!=='2'));
  assert.ok(await reshuffle(date,addDays(date,10))>=0);
  assert.equal(await removeTask('cook'),'archived');assert.equal((await db.select().from(s.tasks))[0].active,false);assert.equal((await db.select().from(s.fixed)).length,0);
+ {const {distribute,availableOn}=load('services/fairness.ts'),{streak}=load('services/stats.ts'),{declareAbsence}=load('services/admin.ts');
+ const load3=new Map();const picks=distribute([{id:'a',weight:3},{id:'b',weight:1},{id:'c',weight:1},{id:'d',weight:1}],['x','y'],load3);assert.equal(picks.length,4);assert.equal(load3.get('x'),3);assert.equal(load3.get('y'),3);
+ assert.deepEqual(availableOn([{id:'1'},{id:'2'}],[{memberId:'1',startDate:'2030-01-01',endDate:'2030-01-05'}],'2030-01-03'),['2']);assert.deepEqual(availableOn([{id:'1'}],[{memberId:'1',startDate:'2030-01-01',endDate:'2030-01-05'}],'2030-01-03'),['1']);
+ const e=(d,done)=>({memberId:'m',date:d,done});assert.equal(streak([e('2030-01-01',true),e('2030-01-02',true),e('2030-01-03',false)],'m','2030-01-03'),2);assert.equal(streak([e('2030-01-01',false),e('2030-01-02',true),e('2030-01-03',true)],'m','2030-01-03'),2);
+ await db.insert(s.members).values(['a','b'].map(id=>({id,houseId:'home',name:id,active:true,createdAt:now,updatedAt:now})));
+ await db.insert(s.tasks).values({id:'tidy',houseId:'home',name:'Ranger',occurrencesPerDay:1,weight:2,active:true,createdAt:now,updatedAt:now});await db.insert(s.occurrences).values({id:'tidy:1',taskId:'tidy',position:1,label:'#1'});
+ const tomorrow='2099-06-01';await db.insert(s.days).values({id:'tmr',houseId:'home',date:tomorrow,createdAt:now});await db.insert(s.assignments).values({id:'tmr1',dayId:'tmr',occurrenceId:'tidy:1',memberId:'0',taskName:'Ranger',label:'#1',createdAt:now,updatedAt:now});
+ assert.equal(await declareAbsence('0',tomorrow,addDays(tomorrow,3)),1);assert.notEqual((await db.select().from(s.assignments).where(eq(s.assignments.id,'tmr1')))[0].memberId,'0');assert.equal((await db.select().from(s.absences)).length,1);
+ await assert.rejects(()=>declareAbsence('0',tomorrow,date),/précède/);}
  console.log('OK : erreurs atomiques, mode fixe, occurrences, blocs, tirage persistant, membres actifs, corrections préservées et idempotence.');
 }finally{load('db/index.ts').closeDatabase();}
 

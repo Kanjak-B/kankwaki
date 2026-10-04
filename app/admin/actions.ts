@@ -9,7 +9,7 @@ import { database } from '@/db';
 import * as s from '@/db/schema';
 import { createSession, hashPassword, requireAdmin, verifyPassword } from '@/lib/auth';
 import { generatePlanning } from '@/services/planning';
-import { autoFixed, removeMember, removeTask, reshuffle } from '@/services/admin';
+import { autoFixed, declareAbsence, removeAbsence, removeMember, removeTask, reshuffle } from '@/services/admin';
 import { startOfWeek } from '@/lib/dates';
 const name = z.string().trim().min(1, 'Le nom est obligatoire.').max(100);
 const civilDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v => !Number.isNaN(Date.parse(v + 'T12:00:00Z')) && new Date(v + 'T12:00:00Z').toISOString().slice(0, 10) === v, 'Date invalide.');
@@ -40,6 +40,16 @@ export async function mutate(form: FormData) {
             section = 'tasks';
             info = await removeTask(z.string().min(1).parse(form.get('id'))) === 'deleted' ? 'Tâche supprimée.' : 'Tâche désactivée (son historique est conservé). Les occurrences à venir ont été retirées.';
         }
+        else if (kind === 'absence') {
+            section = 'members';
+            const moved = await declareAbsence(z.string().min(1, 'Choisissez un membre.').parse(form.get('memberId')), civilDate.parse(form.get('from')), civilDate.parse(form.get('to')));
+            info = moved ? 'Absence enregistrée, ' + moved + ' tâche(s) redistribuée(s).' : 'Absence enregistrée.';
+        }
+        else if (kind === 'deleteAbsence') {
+            section = 'members';
+            await removeAbsence(z.string().min(1).parse(form.get('id')));
+            info = 'Absence supprimée.';
+        }
         else if (kind === 'autoFixed') {
             info = (await autoFixed()) + ' occurrences réparties automatiquement et enregistrées.';
         }
@@ -52,7 +62,7 @@ export async function mutate(form: FormData) {
         else if (kind === 'member') {
             section = 'members';
             const id = String(form.get('id') || randomUUID());
-            const values: { name: string; active: boolean; updatedAt: string; pinHash?: string | null } = { name: name.parse(form.get('name')), active: form.get('active') === 'on', updatedAt: timestamp };
+            const values: { name: string; emoji: string | null; active: boolean; updatedAt: string; pinHash?: string | null } = { name: name.parse(form.get('name')), emoji: String(form.get('emoji') || '').trim().slice(0, 8) || null, active: form.get('active') === 'on', updatedAt: timestamp };
             const pin = String(form.get('pin') || '').trim();
             if (form.get('clearPin') === 'on')
                 values.pinHash = null;
@@ -65,9 +75,10 @@ export async function mutate(form: FormData) {
             const id = String(form.get('id') || randomUUID());
             const count = z.coerce.number().int().min(1).max(24).parse(form.get('count'));
             const taskName = name.parse(form.get('name'));
+            const weight = z.coerce.number().int().min(1).max(5).parse(form.get('weight') || 1);
             const labels = String(form.get('labels') || '').split(',').map(v => v.trim().slice(0, 80));
             await db.transaction(async (tx) => {
-                await tx.insert(s.tasks).values({ id, houseId: 'home', name: taskName, occurrencesPerDay: count, active: form.get('active') === 'on', createdAt: timestamp, updatedAt: timestamp }).onConflictDoUpdate({ target: s.tasks.id, set: { name: taskName, occurrencesPerDay: count, active: form.get('active') === 'on', updatedAt: timestamp } });
+                await tx.insert(s.tasks).values({ id, houseId: 'home', name: taskName, occurrencesPerDay: count, weight, active: form.get('active') === 'on', createdAt: timestamp, updatedAt: timestamp }).onConflictDoUpdate({ target: s.tasks.id, set: { name: taskName, occurrencesPerDay: count, weight, active: form.get('active') === 'on', updatedAt: timestamp } });
                 for (let i = 1; i <= count; i++)
                     await tx.insert(s.occurrences).values({ id: id + ':' + i, taskId: id, position: i, label: labels[i - 1] || '#' + i }).onConflictDoUpdate({ target: s.occurrences.id, set: { label: labels[i - 1] || '#' + i } });
             });

@@ -9,7 +9,7 @@ La base locale et le compte administrateur sont initialisés. Le serveur déjà 
 ## Démarrage sur un autre poste
 
 1. Installer les dépendances avec `pnpm install`.
-2. Copier `.env.example` vers `.env.local`. Remplacer les secrets et choisir un mot de passe administrateur d’au moins 12 caractères. Ne jamais committer `.env.local`.
+2. Copier `.env.example` vers `.env.local`. Remplacer les secrets et choisir un mot de passe administrateur d’au moins 4 caractères. Ne jamais committer `.env.local`.
 3. Exécuter `pnpm db:push` pour créer les tables locales (`local.db`).
 4. Exécuter `pnpm db:setup` pour initialiser la maison et l’administrateur. Cette commande remplace le mot de passe de l’administrateur si elle est relancée.
 5. Exécuter `pnpm dev`, puis ouvrir `/admin/login`.
